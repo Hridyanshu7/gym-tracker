@@ -311,8 +311,8 @@ function renderHome() {
   <div class="section-heading"><span>Timeline</span><span class="status-pill ${locked?'muted':''}">${locked?'🔒 Locked':selected===today()?'● Today':isCorrectionDate(selected)?'● Editable today':'Upcoming'}</span></div>
   ${rows.length?rows.map(renderActivityRow).join(''):`<div class="empty"><strong>Nothing planned for this date</strong><p>Use + to add an activity for this date, or create a repeating activity in Activities.</p></div>`}`;
 }
-function renderActivities() {
-  const items=data.activities.filter(item=>!item.archived).sort((a,b)=>a.name.localeCompare(b.name));
+function renderActivities(archived=false) {
+  const items=data.activities.filter(item=>!!item.archived===archived).sort((a,b)=>a.name.localeCompare(b.name));
   const dayNames=['M','T','W','T','F','S','S'];
   const rows=items.map(item=>{
     const cat=category(item.categoryId),schedule=data.schedules.find(row=>row.activityId===item.id);
@@ -329,10 +329,14 @@ function renderActivities() {
       '<div class="library-metric"><span class="metric-label">Completion</span><span class="boolean-value">✓ Yes / No</span></div>';
     const days=schedule?.kind==='weekdays'?`<div class="library-days" aria-label="Scheduled weekdays">${dayNames.map((name,index)=>`<span class="${schedule.weekdays.includes(index+1)?'on':''}" title="${['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][index]}">${name}</span>`).join('')}</div>`:
       `<div class="library-days single">${schedule?.date?`Once · ${esc(fmtDate(schedule.date))}`:'No schedule'}</div>`;
-    return `<article class="library-card ${type}"><div class="library-identity"><span class="library-emoji">${esc(cat?.emoji||'🏋️')}</span><div><strong>${esc(item.name)}</strong><small>${esc(cat?.name||'Uncategorized')} · ${esc(schedule?.time||'Anytime')}${varies?` · ${['','Mon','Tue','Wed','Thu','Fri','Sat','Sun'][displayDay]} target shown`:''}</small></div></div>${metric}${days}<button class="library-edit" type="button" data-edit-activity="${item.id}" aria-label="Edit ${esc(item.name)}">Edit</button></article>`;
+    return `<article class="library-card ${type}${item.archived?' archived':''}"><div class="library-identity"><span class="library-emoji">${esc(cat?.emoji||'🏋️')}</span><div><strong>${esc(item.name)}</strong><small>${esc(cat?.name||'Uncategorized')} · ${esc(schedule?.time||'Anytime')}${varies?` · ${['','Mon','Tue','Wed','Thu','Fri','Sat','Sun'][displayDay]} target shown`:''}</small></div></div>${metric}${days}${item.archived?`<button class="library-edit" type="button" data-restore-activity="${item.id}" aria-label="Restore ${esc(item.name)}">Restore</button>`:`<button class="library-edit" type="button" data-edit-activity="${item.id}" aria-label="Edit ${esc(item.name)}">Edit</button>`}</article>`;
   });
+  if(archived)return `<div class="library-page archived-page"><button class="library-back" type="button" data-page="activities">← Back to Activities</button>${pageHead('Activities','Archived activities','Review old plans and restore any activity you want to use again.')}
+  <div class="library-rows">${rows.length?rows.join(''):`<div class="empty"><strong>No archived activities</strong><p>Activities you archive will appear here.</p></div>`}</div></div>`;
+  const archivedCount=data.activities.filter(item=>item.archived).length;
   return `<div class="library-page">${pageHead('Library','Activities','See what is planned, when, and how much at a glance.',`<button class="primary-button" type="button" data-new-activity>+ New activity</button>`)}
-  <div class="library-rows">${rows.length?rows.join(''):`<div class="empty"><strong>No reusable activities yet</strong><p>Create one here with its target, image or GIF, and schedule.</p></div>`}</div>
+  <div class="library-tools"><button class="library-archive-link" type="button" data-page="archived"><span class="archive-link-icon" aria-hidden="true">▤</span><span><strong>Archived activities</strong><small>View and restore old plans</small></span><span class="archive-link-count">${archivedCount}</span><span class="archive-link-arrow" aria-hidden="true">→</span></button></div>
+  <div class="library-rows">${rows.length?rows.join(''):`<div class="empty"><strong>No active activities yet</strong><p>Create a new activity or restore one from the archive.</p></div>`}</div>
   <div class="library-footer"><span>Each activity shows its current plan. Past logs stay unchanged.</span><button type="button" data-page="categories">Manage categories →</button></div>
   <button class="library-mobile-add" type="button" data-new-activity>+ New activity</button></div>`;
 }
@@ -460,7 +464,7 @@ function render() {
   // Keep the live editor node while background sync/auth updates arrive.
   // Replacing it would clear text, targets, and the media link preview.
   if(locked||ui.page!=='editor'||!$('#activity-form')||!$('#main').contains($('#activity-form'))) {
-    $('#main').innerHTML=locked?renderLock():ui.page==='home'?renderHome():ui.page==='activities'?renderActivities():ui.page==='categories'?renderCategories():ui.page==='missions'?renderMissions():ui.page==='editor'?renderEditor():renderSettings();
+    $('#main').innerHTML=locked?renderLock():ui.page==='home'?renderHome():ui.page==='activities'?renderActivities():ui.page==='archived'?renderActivities(true):ui.page==='categories'?renderCategories():ui.page==='missions'?renderMissions():ui.page==='editor'?renderEditor():renderSettings();
     if(!locked&&ui.page==='editor')initDayTargets($('#activity-form'),ui.editingActivity?data.schedules.find(item=>item.activityId===ui.editingActivity):null);
   }
   $('#add-button').classList.toggle('hidden',locked||ui.page!=='home'||isLockedDate(ui.date));
@@ -686,6 +690,7 @@ async function handleClick(event) {
     if(target.dataset.backAdd!==undefined){addChoice();return}
     if(target.dataset.newActivity!==undefined){ui.editingActivity=null;setPage('editor');return}
     if(target.dataset.editActivity){ui.editingActivity=target.dataset.editActivity;setPage('editor');return}
+    if(target.dataset.restoreActivity){const item=activity(target.dataset.restoreActivity);if(!item)return;const schedule=data.schedules.find(row=>row.activityId===item.id);if(schedule?.kind==='weekdays'&&schedule.startsOn<today())schedule.startsOn=today();item.archived=false;item.archivedAt=null;await persist('Activity restored');return}
     if(target.dataset.cancelEditor!==undefined){setPage('activities');return}
     if(target.dataset.archiveActivity){const item=activity(target.dataset.archiveActivity);if(!item)return;materializeMissedDates();item.archived=true;ui.editingActivity=null;ui.page='activities';await persist('Activity archived');return}
     if(target.dataset.dayTab){const form=target.closest('#activity-form');storeDayTarget(form);form._activeDay=Number(target.dataset.dayTab);showDayTarget(form);return}
